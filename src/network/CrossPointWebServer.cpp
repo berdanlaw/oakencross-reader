@@ -48,6 +48,10 @@
 #include "WifiCredentialStore.h"
 #include "WifiPowerSaveGuard.h"
 #include "activities/RenderLock.h"
+// FORK: Ask Claude key page (docs/fork/)
+#if defined(FORK_ASK_CLAUDE) && FORK_ASK_CLAUDE
+#include "fork/claude/ClaudeKeyWeb.h"
+#endif
 #include "html/FilesPageHtml.generated.h"
 #include "html/FontsPageHtml.generated.h"
 #include "html/HomePageHtml.generated.h"
@@ -360,6 +364,13 @@ class CrossPointWebServer::RouteHandler final : public RequestHandler {
         {"/api/wifi", HTTP_GET, [](S& s) { s.handleGetWifiNetworks(); }, nullptr},
         {"/api/wifi", HTTP_POST, [](S& s) { s.handlePostWifiNetwork(); }, nullptr},
         {"/api/wifi/delete", HTTP_POST, [](S& s) { s.handleDeleteWifiNetwork(); }, nullptr},
+    // FORK: Ask Claude key page (docs/fork/)
+#if defined(FORK_ASK_CLAUDE) && FORK_ASK_CLAUDE
+        {"/claude", HTTP_GET, [](S& s) { forkclaude::handleKeyPage(*s.server); }, nullptr},
+        {"/api/claude/key", HTTP_GET, [](S& s) { forkclaude::handleGetKeyStatus(*s.server); }, nullptr},
+        {"/api/claude/key", HTTP_POST, [](S& s) { forkclaude::handlePostKey(*s.server); }, nullptr},
+        {"/api/claude/key/delete", HTTP_POST, [](S& s) { forkclaude::handleDeleteKey(*s.server); }, nullptr},
+#endif
     };
     for (const Route& route : ROUTES) {
       if (route.method == method && uri == route.path) return &route;

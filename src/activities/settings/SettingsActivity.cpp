@@ -41,6 +41,10 @@
 #include "components/UiAppHelpers.h"
 #include "fontIds.h"
 #include "util/PluginEvents.h"
+// FORK: Ask Claude network test (docs/fork/)
+#if defined(FORK_ASK_CLAUDE) && FORK_ASK_CLAUDE
+#include "fork/claude/ClaudeNetworkTestActivity.h"
+#endif
 
 namespace fui = freeink::ui;
 
@@ -201,6 +205,10 @@ void SettingsActivity::rebuildSettings() {
   addAction(SettingsSection::Network, StrId::STR_KOREADER_SYNC, SettingAction::KOReaderSync);
   addAction(SettingsSection::Network, StrId::STR_OPDS_SERVERS, SettingAction::OPDSBrowser);
   addAction(SettingsSection::Network, StrId::STR_PLUGINS, SettingAction::Plugins);
+  // FORK: Ask Claude network test (docs/fork/)
+#if defined(FORK_ASK_CLAUDE) && FORK_ASK_CLAUDE
+  addAction(SettingsSection::Network, StrId::STR_CLAUDE_TEST, SettingAction::ClaudeNetworkTest);
+#endif
 
   // OTA fetches this board's own release asset (see OtaUpdater); boards whose
   // asset isn't published yet just report no update available. The Picco's
@@ -557,6 +565,16 @@ void SettingsActivity::toggleSelectedSetting() {
           LOG_ERR("SETTINGS", "OOM: KeyboardLayoutsActivity");
         }
         break;
+        // FORK: Ask Claude network test (docs/fork/)
+#if defined(FORK_ASK_CLAUDE) && FORK_ASK_CLAUDE
+      case SettingAction::ClaudeNetworkTest:
+        if (auto activity = makeUniqueNoThrow<ClaudeNetworkTestActivity>(renderer, mappedInput)) {
+          startActivityForResult(std::move(activity), resultHandler);
+        } else {
+          LOG_ERR("SETTINGS", "OOM: ClaudeNetworkTestActivity");
+        }
+        break;
+#endif
       case SettingAction::About:
         if (auto activity = makeUniqueNoThrow<AboutActivity>(renderer, mappedInput)) {
           startActivityForResult(std::move(activity), nullptr);

@@ -687,3 +687,11 @@ STR_TAPS_AND_GESTURES: "Taps and gestures"
 STR_PAGE_TURN_LONG_PRESS: "Page turn long press"
 
 STR_POWER_DOUBLE_CLICK: "Double click"
+
+STR_CLAUDE_TEST: "Claude Connection Test"
+STR_CLAUDE_TEST_INTRO: "Sends about 600 KB of test text to Claude, three times."
+STR_CLAUDE_TEST_COST: "Estimated cost: about $0.60 to $0.80 per run."
+STR_CLAUDE_TEST_TIME: "Takes a few minutes and cannot be stopped once started."
+STR_CLAUDE_TEST_RUNNING: "Testing. This takes a few minutes."
+STR_CLAUDE_NO_KEY: "No Claude API key saved."
+STR_CLAUDE_NO_KEY_HINT: "Start File Transfer, then add /claude to the web address it shows."
