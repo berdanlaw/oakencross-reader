@@ -5,7 +5,7 @@
 #include "activities/Activity.h"
 #include "components/OptionPopup.h"
 
-// Settings > Network > Claude Connection Test: asks before spending, brings
+// Settings > Connectivity > Claude Connection Test: asks before spending, brings
 // up Wi-Fi, runs forkclaude::runNetworkTest() and lists its summary lines.
 class ClaudeNetworkTestActivity final : public Activity {
  public:

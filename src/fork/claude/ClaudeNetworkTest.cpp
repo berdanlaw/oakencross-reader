@@ -14,6 +14,9 @@
 #include <esp_random.h>
 #include <esp_wifi.h>
 #include <strings.h>
+#include <wolfssl/error-ssl.h>
+#include <wolfssl/ssl.h>
+#include <wolfssl/wolfcrypt/error-crypt.h>
 
 #include <cstdarg>
 #include <cstdint>
@@ -40,7 +43,9 @@ constexpr char BODY_PATH[] = "/.crosspoint/claude/m1-body.tmp";
 
 constexpr size_t FILLER_BYTES = 600 * 1024;
 constexpr size_t NEEDLE_AT = FILLER_BYTES * 9 / 10;
-constexpr uint32_t CLOCK_SYNC_TIMEOUT_MS = 10000;
+constexpr uint32_t CLOCK_SYNC_TIMEOUT_MS = 20000;
+// Certificate dates are checked against time(); a clock before this cannot be right.
+constexpr time_t MIN_PLAUSIBLE_TIME = 1764547200;  // 2025-12-01 UTC
 constexpr uint32_t PROBE_TIMEOUT_MS = 15000;
 // Spec AC-31: give up after 90 seconds without data.
 constexpr uint32_t REQUEST_TIMEOUT_MS = 90000;
@@ -121,6 +126,178 @@ bool containsIgnoringCase(const char* text, const char* word) {
   return false;
 }
 
+// Diagnosis of one handshake-only connection to HOST.
+struct ProbeResult {
+  bool tcpConnected = false;
+  bool handshakeOk = false;
+  int loadResult = 0;    // wolfSSL_CTX_load_verify_buffer(); 1 means the root loaded
+  int error = 0;         // wolfSSL_get_error(), or SOCKET_ERROR_E / MEMORY_E set here
+  int verifyError = 0;   // first certificate error the verify callback saw
+  int verifyDepth = -1;  // that certificate's position in the server's list; 0 is its own
+  uint32_t ms = 0;
+};
+
+// Errors that WOLFSSL_ALT_CERT_CHAINS clears never reach this callback.
+int onVerify(const int preverify, WOLFSSL_X509_STORE_CTX* store) {
+  auto* result = store ? static_cast<ProbeResult*>(store->userCtx) : nullptr;
+  if (!preverify && result && result->verifyError == 0) {
+    result->verifyError = store->error;
+    result->verifyDepth = store->error_depth;
+  }
+  return preverify;
+}
+
+// Same transport bridge as the SDK's SecureClient (wcSend/wcRecv).
+int probeSend(WOLFSSL*, char* buf, const int size, void* context) {
+  auto* transport = static_cast<WiFiClient*>(context);
+  const int n = transport->write(reinterpret_cast<const uint8_t*>(buf), size);
+  if (n > 0) return n;
+  return transport->connected() ? WOLFSSL_CBIO_ERR_WANT_WRITE : WOLFSSL_CBIO_ERR_CONN_CLOSE;
+}
+
+int probeRecv(WOLFSSL*, char* buf, const int size, void* context) {
+  auto* transport = static_cast<WiFiClient*>(context);
+  if (transport->available() == 0) {
+    return transport->connected() ? WOLFSSL_CBIO_ERR_WANT_READ : WOLFSSL_CBIO_ERR_CONN_CLOSE;
+  }
+  const int n = transport->read(reinterpret_cast<uint8_t*>(buf), size);
+  return n > 0 ? n : WOLFSSL_CBIO_ERR_WANT_READ;
+}
+
+// Handshake-only connection through the SDK client the requests use, trusting
+// only `pem` (nullptr: no verification). This decides whether a root is trusted.
+bool sdkHandshake(const char* pem, uint32_t& elapsedMs) {
+  auto client = makeUniqueNoThrow<freeink::SecureClient>();
+  if (!client) {
+    LOG_ERR("CLAUDE", "OOM: SecureClient (%u bytes)", static_cast<unsigned>(sizeof(freeink::SecureClient)));
+    return false;
+  }
+  if (pem) {
+    client->setCACert(pem);
+  } else {
+    client->setInsecure();
+  }
+  client->setTimeout(PROBE_TIMEOUT_MS);
+  const uint32_t start = millis();
+  const bool ok = client->connect(HOST, HTTPS_PORT) == 1;
+  elapsedMs = millis() - start;
+  client->stop();
+  return ok;
+}
+
+// Explains a failed SecureClient handshake: repeats it with HOST trusting only
+// `pem` (nullptr: no verification) and records wolfSSL's error codes, which
+// SecureClient logs only to Serial. Nothing is sent after the handshake.
+// M1 diagnostic only; delete with this test at M5.
+void diagnoseHandshake(const char* pem, ProbeResult& result) {
+  result = ProbeResult();
+  const uint32_t start = millis();
+  WiFiClient transport;
+  transport.setConnectionTimeout(PROBE_TIMEOUT_MS);
+  if (!transport.connect(HOST, HTTPS_PORT)) {
+    result.error = SOCKET_ERROR_E;
+    result.ms = millis() - start;
+    return;
+  }
+  result.tcpConnected = true;
+  WOLFSSL_CTX* ctx = wolfSSL_CTX_new(wolfSSLv23_client_method());
+  WOLFSSL* ssl = nullptr;
+  if (!ctx) {
+    LOG_ERR("CLAUDE", "wolfSSL_CTX_new failed");
+    result.error = MEMORY_E;
+  } else {
+    if (pem) {
+      result.loadResult = wolfSSL_CTX_load_verify_buffer(ctx, reinterpret_cast<const unsigned char*>(pem),
+                                                         static_cast<long>(strlen(pem)), WOLFSSL_FILETYPE_PEM);
+      wolfSSL_CTX_set_verify(ctx, WOLFSSL_VERIFY_PEER, onVerify);
+    } else {
+      result.loadResult = WOLFSSL_SUCCESS;
+      wolfSSL_CTX_set_verify(ctx, WOLFSSL_VERIFY_NONE, nullptr);
+    }
+    wolfSSL_SetIORecv(ctx, probeRecv);
+    wolfSSL_SetIOSend(ctx, probeSend);
+    ssl = wolfSSL_new(ctx);
+    if (!ssl) {
+      LOG_ERR("CLAUDE", "wolfSSL_new failed");
+      result.error = MEMORY_E;
+    }
+  }
+  if (ssl) {
+    wolfSSL_SetIOReadCtx(ssl, &transport);
+    wolfSSL_SetIOWriteCtx(ssl, &transport);
+    wolfSSL_SetCertCbCtx(ssl, &result);
+    wolfSSL_UseSNI(ssl, WOLFSSL_SNI_HOST_NAME, HOST, static_cast<unsigned short>(strlen(HOST)));
+    if (pem) wolfSSL_check_domain_name(ssl, HOST);
+    // Same ClientHello options as SecureClient.
+#if defined(WOLFSSL_TLS13) && defined(HAVE_CURVE25519)
+    wolfSSL_UseKeyShare(ssl, WOLFSSL_ECC_X25519);
+#endif
+#ifdef HAVE_MAX_FRAGMENT
+    wolfSSL_UseMaxFragment(ssl, WOLFSSL_MFL_2_11);
+#endif
+    int ret;
+    while ((ret = wolfSSL_connect(ssl)) != WOLFSSL_SUCCESS) {
+      const int error = wolfSSL_get_error(ssl, ret);
+      if (error != WOLFSSL_ERROR_WANT_READ && error != WOLFSSL_ERROR_WANT_WRITE) {
+        result.error = error;
+        break;
+      }
+      if (millis() - start >= PROBE_TIMEOUT_MS) {
+        result.error = SOCKET_ERROR_E;
+        break;
+      }
+      delay(5);
+    }
+    result.handshakeOk = ret == WOLFSSL_SUCCESS;
+    wolfSSL_free(ssl);
+  }
+  if (ctx) wolfSSL_CTX_free(ctx);
+  transport.stop();
+  result.ms = millis() - start;
+}
+
+// Names for the wolfSSL codes a certificate check is likely to hit.
+const char* errorName(const int code) {
+  switch (code) {
+    case 0:
+      return "";
+    case MEMORY_E:
+      return "(MEMORY_E, out of memory)";
+    case ASN_PARSE_E:
+      return "(ASN_PARSE_E, certificate could not be parsed)";
+    case ASN_BEFORE_DATE_E:
+      return "(ASN_BEFORE_DATE_E, certificate not valid yet: clock?)";
+    case ASN_AFTER_DATE_E:
+      return "(ASN_AFTER_DATE_E, certificate expired: clock?)";
+    case ASN_SIG_OID_E:
+      return "(ASN_SIG_OID_E, signature type mismatch)";
+    case ASN_SIG_CONFIRM_E:
+      return "(ASN_SIG_CONFIRM_E, signature check failed)";
+    case ASN_SIG_HASH_E:
+      return "(ASN_SIG_HASH_E, signature hash not supported)";
+    case ECC_CURVE_OID_E:
+      return "(ECC_CURVE_OID_E, curve not supported)";
+    case NOT_COMPILED_IN:
+      return "(NOT_COMPILED_IN)";
+    case ASN_NO_SIGNER_E:
+      return "(ASN_NO_SIGNER_E, chain does not lead to this root)";
+    case HASH_TYPE_E:
+      return "(HASH_TYPE_E, hash not compiled in)";
+    case SOCKET_ERROR_E:
+      return "(SOCKET_ERROR_E, connection failed or timed out)";
+    case SOCKET_PEER_CLOSED_E:
+      return "(SOCKET_PEER_CLOSED_E, server closed the connection)";
+    case FATAL_ERROR:
+      return "(FATAL_ERROR, server sent an alert)";
+    case DOMAIN_NAME_MISMATCH:
+      return "(DOMAIN_NAME_MISMATCH)";
+    case VERIFY_CERT_ERROR:
+      return "(VERIFY_CERT_ERROR)";
+    default:
+      return "";
+  }
+}
+
 const char* statusMeaning(const int status) {
   if (status <= 0) return "no response (connection failed or timed out)";
   if (status == 401 || status == 403) return "API key rejected";
@@ -155,7 +332,7 @@ class NetworkTest {
   NetworkTestReport report;
   void* context;
   char apiKey[API_KEY_CAP] = {};
-  char lineOut[192] = {};
+  char lineOut[256] = {};
   HalFile resultsFile;
   char resultsPath[64] = {};
   HalFile bodyFile;
@@ -179,10 +356,10 @@ class NetworkTest {
   Exchange warmRam;
 
   void say(bool summary, const char* format, ...) __attribute__((format(printf, 3, 4)));
-  bool syncClock();
   void openResultsFile();
   bool probeRoots();
-  bool probe(const char* pem, uint32_t& elapsedMs);
+  bool clockReady();
+  void explainFailure(const char* label, const char* pem);
   bool writeBodyFile();
   bool flushChunk(char* chunk, size_t& used);
   bool exchange(Exchange& ex, const uint8_t* payload, size_t length, bool streamFromFile);
@@ -209,8 +386,6 @@ void NetworkTest::say(const bool summary, const char* format, ...) {
   if (report) report(context, lineOut, summary);
 }
 
-bool NetworkTest::syncClock() { return trustedtime::syncNow(CLOCK_SYNC_TIMEOUT_MS); }
-
 void NetworkTest::openResultsFile() {
   char path[64] = "/oakencross-m1-results.txt";
   const int64_t now = trustedtime::trustedNow();
@@ -225,31 +400,50 @@ void NetworkTest::openResultsFile() {
   snprintf(resultsPath, sizeof(resultsPath), "%s", path);
 }
 
-bool NetworkTest::probe(const char* pem, uint32_t& elapsedMs) {
-  auto client = makeUniqueNoThrow<freeink::SecureClient>();
-  if (!client) {
-    LOG_ERR("CLAUDE", "OOM: SecureClient (%u bytes)", static_cast<unsigned>(sizeof(freeink::SecureClient)));
+bool NetworkTest::clockReady() {
+  const time_t now = time(nullptr);
+  struct tm utc;
+  gmtime_r(&now, &utc);
+  char stamp[32];
+  strftime(stamp, sizeof(stamp), "%Y-%m-%d %H:%M:%S UTC", &utc);
+  say(true, "Clock: %s (certificate dates are checked against this)", stamp);
+  if (now < MIN_PLAUSIBLE_TIME) {
+    say(true, "The clock is not set. Stopped before certificate checks.");
+    say(true, "Sync it in Settings > System > Clock > Sync Clock Now, then try again.");
     return false;
   }
-  if (pem) {
-    client->setCACert(pem);
-  } else {
-    client->setInsecure();
+  return true;
+}
+
+void NetworkTest::explainFailure(const char* label, const char* pem) {
+  ProbeResult result;
+  diagnoseHandshake(pem, result);
+  if (!result.tcpConnected) {
+    say(false, "  %s: TCP connection failed", label);
+    return;
   }
-  client->setTimeout(PROBE_TIMEOUT_MS);
-  const uint32_t start = millis();
-  // Handshake only: nothing is sent on this connection.
-  const bool ok = client->connect(HOST, HTTPS_PORT) == 1;
-  elapsedMs = millis() - start;
-  client->stop();
-  return ok;
+  if (pem && result.loadResult != WOLFSSL_SUCCESS) {
+    say(false, "  %s: root did not load, code %d %s", label, result.loadResult, errorName(result.loadResult));
+  }
+  if (result.handshakeOk) {
+    say(false, "  %s: repeat handshake connected (the failure did not repeat)", label);
+    return;
+  }
+  say(false, "  %s: handshake error %d %s", label, result.error, errorName(result.error));
+  if (result.verifyError == result.error) {
+    say(false, "  %s: certificate error %d at depth %d", label, result.verifyError, result.verifyDepth);
+  } else if (result.verifyError != 0) {
+    say(false, "  %s: certificate error %d %s at depth %d", label, result.verifyError, errorName(result.verifyError),
+        result.verifyDepth);
+  }
 }
 
 bool NetworkTest::probeRoots() {
   uint32_t ms = 0;
-  const bool baseline = probe(nullptr, ms);
+  const bool baseline = sdkHandshake(nullptr, ms);
   say(true, "TLS without verification: %s %.2f s", baseline ? "OK" : "FAILED", seconds(ms));
   if (!baseline) {
+    explainFailure("No verification", nullptr);
     say(true, "Stopped: no TLS connection to %s.", HOST);
     return false;
   }
@@ -260,15 +454,21 @@ bool NetworkTest::probeRoots() {
   char passed[160] = {};
   size_t passedLength = 0;
   for (size_t i = 0; i < ROOT_CANDIDATE_COUNT; i++) {
-    const bool ok = probe(ROOT_CANDIDATES[i].pem, ms);
-    say(false, "Root %s: %s %.2f s", ROOT_CANDIDATES[i].name, ok ? "verified" : "not verified", seconds(ms));
-    if (!ok) continue;
-    trustedRoots += ROOT_CANDIDATES[i].pem;
+    const RootCandidate& root = ROOT_CANDIDATES[i];
+    const bool ok = sdkHandshake(root.pem, ms);
+    say(false, "Root %s: %s %.2f s", root.name, ok ? "verified" : "not verified", seconds(ms));
+    if (!ok) {
+      // A timeout means the network stalled; repeating it would only wait again.
+      if (ms < PROBE_TIMEOUT_MS) explainFailure(root.name, root.pem);
+      continue;
+    }
+    trustedRoots += root.pem;
     if (passedLength) appendText(passed, sizeof(passed), passedLength, ", ");
-    appendText(passed, sizeof(passed), passedLength, ROOT_CANDIDATES[i].name);
+    appendText(passed, sizeof(passed), passedLength, root.name);
   }
   if (trustedRoots.empty()) {
     say(true, "No candidate root verified the server.");
+    if (resultsFile) say(true, "Per-root error codes are in the results file.");
     say(true, "Stopped before sending the API key.");
     return false;
   }
@@ -554,21 +754,12 @@ bool NetworkTest::reportExchange(const Exchange& ex, const bool big, const size_
 }
 
 bool NetworkTest::run() {
-  const bool synced = syncClock();
+  // syncNow() can return false after a successful sync (ESP-IDF resets the
+  // status on first read), so only the resulting clock is reported.
+  trustedtime::syncNow(CLOCK_SYNC_TIMEOUT_MS);
   openResultsFile();
   say(true, "Oakencross M1 network test, firmware %s", CROSSPOINT_VERSION);
 
-  const int64_t now = trustedtime::trustedNow();
-  if (now > 0) {
-    const time_t t = static_cast<time_t>(now);
-    struct tm utc;
-    gmtime_r(&t, &utc);
-    char stamp[32];
-    strftime(stamp, sizeof(stamp), "%Y-%m-%d %H:%M UTC", &utc);
-    say(true, "Clock: %s (%s)", stamp, synced ? "synced" : "not synced");
-  } else {
-    say(true, "Clock not set. Certificate checks will probably fail.");
-  }
   wifi_ps_type_t powerSave = WIFI_PS_NONE;
   esp_wifi_get_ps(&powerSave);
   say(true, "Wi-Fi signal %d dBm, power save %s", static_cast<int>(WiFi.RSSI()),
@@ -582,7 +773,7 @@ bool NetworkTest::run() {
   say(true, "DNS %s: %s %u ms", HOST, resolved ? "OK" : "FAILED", static_cast<unsigned>(millis() - start));
   if (!resolved) return false;
 
-  if (!probeRoots()) return false;
+  if (!clockReady() || !probeRoots()) return false;
 
   if (!loadApiKey(apiKey, sizeof(apiKey))) {
     say(true, "No API key saved. Start File Transfer and add /claude to the web address it shows.");

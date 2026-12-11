@@ -4,6 +4,8 @@
 
 // PEM text copied unchanged from the Mozilla CA store (Debian ca-certificates,
 // /etc/ssl/certs/<name>.pem). To update a root, copy the new PEM from that store.
+// A new root or intermediate can also need a wolfSSL algorithm flag (for
+// example WOLFSSL_SHA384): see the FORK lines of the picco-fork env.
 namespace forkclaude {
 
 const RootCandidate ROOT_CANDIDATES[] = {
