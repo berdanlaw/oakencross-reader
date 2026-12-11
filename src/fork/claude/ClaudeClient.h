@@ -25,6 +25,7 @@ enum class SendOutcome : uint8_t {
   Busy,
   ApiError,  // HTTP 400 or a stream error: show the API's message
   TimedOut,
+  ConnectionLost,  // the answer began but the stream ended early
   OutOfMemory,
 };
 
@@ -40,8 +41,10 @@ struct SendResult {
 // Sends Messages API requests over verified TLS (spec 3.6, 3.7). Blocking.
 class ClaudeClient {
  public:
-  // Polled while connecting and waiting for the answer. Return true to cancel.
+  // Checked about every CANCEL_CHECK_MS while connecting, waiting and
+  // receiving, never more often, so it may read input. Return true to cancel.
   using CancelCheck = bool (*)(void* context);
+  static constexpr uint32_t CANCEL_CHECK_MS = 25;
   // Called once the request body has gone out and the answer is awaited.
   using Waiting = void (*)(void* context);
 

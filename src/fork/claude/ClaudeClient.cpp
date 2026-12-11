@@ -39,7 +39,7 @@ bool pause(const uint32_t ms, const ClaudeClient::CancelCheck cancel, void* cont
   while (millis() - start < ms) {
     if (cancel && cancel(context)) return false;
     resetTaskWatchdogIfSubscribed();
-    delay(50);
+    delay(ClaudeClient::CANCEL_CHECK_MS);
   }
   return true;
 }
@@ -64,6 +64,8 @@ StrId outcomeMessage(const SendOutcome outcome) {
       return StrId::STR_CLAUDE_BUSY;
     case SendOutcome::TimedOut:
       return StrId::STR_CLAUDE_TIMED_OUT;
+    case SendOutcome::ConnectionLost:
+      return StrId::STR_CLAUDE_CONNECTION_LOST;
     case SendOutcome::OutOfMemory:
       return StrId::STR_MEMORY_ERROR;
     default:
@@ -78,7 +80,7 @@ bool ClaudeClient::waitForClock(const uint32_t timeoutMs, const CancelCheck canc
   while (!clockPlausible()) {
     if (millis() - start >= timeoutMs || (cancel && cancel(context))) return false;
     resetTaskWatchdogIfSubscribed();
-    delay(100);
+    delay(ClaudeClient::CANCEL_CHECK_MS);
   }
   return true;
 }
@@ -110,6 +112,7 @@ SendResult ClaudeClient::send(const char* body, const size_t length, const bool 
   WifiPowerSaveGuard powerSaveOff;
   bool cancelled = false;
   bool sending = false;
+  uint32_t lastCancelCheckMs = 0;
   const freeink::SecureHttpClient::AbortCallback onPoll = [&]() {
     resetTaskWatchdogIfSubscribed();
     if (sending) {
@@ -117,7 +120,13 @@ SendResult ClaudeClient::send(const char* body, const size_t length, const bool 
       sending = false;
       if (waiting) waiting(context);
     }
-    if (!cancelled && cancel && cancel(context)) cancelled = true;
+    // The SDK polls once per response-header byte; reading input that often
+    // stalled a request for most of a minute on the Picco. Touch needs a
+    // sample every few tens of milliseconds to see taps and edge swipes.
+    if (!cancelled && cancel && millis() - lastCancelCheckMs >= CANCEL_CHECK_MS) {
+      cancelled = cancel(context);
+      lastCancelCheckMs = millis();  // after the check: a slow read must not repeat at once
+    }
     return cancelled;
   };
 
@@ -159,8 +168,10 @@ SendResult ClaudeClient::send(const char* body, const size_t length, const bool 
     size_t errorLength = 0;
     errorBody[0] = '\0';
     uint32_t firstByteMs = 0;
+    uint32_t lastByteMs = 0;
     const freeink::SecureHttpClient::DataCallback onData = [&](const uint8_t* data, const size_t n) {
       if (!firstByteMs) firstByteMs = millis();
+      lastByteMs = millis();
       if (http->getStatus() == 200) {
         parser.feed(reinterpret_cast<const char*>(data), n);
       } else {
@@ -196,7 +207,15 @@ SendResult ClaudeClient::send(const char* body, const size_t length, const bool 
         result.message = parser.errorMessage();
         result.outcome = parser.errorType() == "overloaded_error" ? SendOutcome::Busy : SendOutcome::ApiError;
       } else if (!parser.stopped() && !complete) {
-        result.outcome = WiFi.status() == WL_CONNECTED ? SendOutcome::TimedOut : SendOutcome::NoWifi;
+        // The answer started but the stream ended early: a 90-second silence
+        // is a timeout (AC-31), anything else a dropped connection.
+        if (WiFi.status() != WL_CONNECTED) {
+          result.outcome = SendOutcome::NoWifi;
+        } else if (millis() - lastByteMs + 1000 >= REQUEST_TIMEOUT_MS) {
+          result.outcome = SendOutcome::TimedOut;
+        } else {
+          result.outcome = SendOutcome::ConnectionLost;
+        }
       } else {
         result.outcome = SendOutcome::Ok;
       }

@@ -49,7 +49,7 @@ ClaudeSettings loadSettings() {
   settings.enabled = prefs.getUChar(ENABLED, 1) != 0;
   const uint8_t model = prefs.getUChar(MODEL, static_cast<uint8_t>(ModelChoice::Opus));
   if (isModelChoice(model)) settings.model = static_cast<ModelChoice>(model);
-  prefs.getString(CUSTOM, settings.customModel, sizeof(settings.customModel));
+  if (prefs.isKey(CUSTOM)) prefs.getString(CUSTOM, settings.customModel, sizeof(settings.customModel));
   if (!isValidModelId(settings.customModel)) settings.customModel[0] = '\0';
   const uint8_t effort = prefs.getUChar(EFFORT, static_cast<uint8_t>(Effort::Medium));
   if (effort < static_cast<uint8_t>(Effort::Count)) settings.effort = static_cast<Effort>(effort);

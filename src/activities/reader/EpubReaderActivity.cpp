@@ -1541,6 +1541,9 @@ void EpubReaderActivity::launchAskClaude(std::string selection) {
   start.askWhich = anchor.spine != currentSpineIndex || anchor.page != section->currentPage;
   start.reading = start.askWhich ? forkclaude::positionAt(*epub, *section, currentSpineIndex, anchor.spine, anchor.page)
                                  : start.shownPage;
+  if (start.askWhich && anchor.spine == currentSpineIndex) {
+    start.reading.bookPercent = bookPercentFor({anchor.page, section->estimatedTotalPages()});
+  }
   if (!saveProgress(currentSpineIndex, section->currentPage, section->estimatedTotalPages())) {
     pendingSyncSaveError = true;
     requestUpdate();

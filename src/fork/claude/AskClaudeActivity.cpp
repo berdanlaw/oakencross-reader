@@ -4,6 +4,7 @@
 
 #include <Epub.h>
 #include <GfxRenderer.h>
+#include <HalGPIO.h>
 #include <HalStorage.h>
 #include <Logging.h>
 #include <Memory.h>
@@ -138,9 +139,19 @@ void AskClaudeActivity::onEnter() {
 // earlier one is the default; dismissing returns to the book.
 void AskClaudeActivity::showPageChoice() {
   state = State::Choosing;
-  std::string origin = tr(STR_CLAUDE_LINK_ORIGIN);
-  if (!position.chapterTitle.empty()) origin.append(" (").append(position.chapterTitle).append(")");
-  const char* options[] = {origin.c_str(), tr(STR_CLAUDE_THIS_PAGE)};
+  // Chapter and percent make the two places easy to tell apart, even when
+  // the link came from a contents page with no chapter title.
+  const auto describe = [](const char* label, const forkclaude::ReadingPosition& spot) {
+    // Percent first: a long chapter title is cut off at the end of the button.
+    std::string text = label;
+    text.append(" (").append(std::to_string(spot.bookPercent)).append("%");
+    if (!spot.chapterTitle.empty()) text.append(", ").append(spot.chapterTitle);
+    text.append(")");
+    return text;
+  };
+  const std::string origin = describe(tr(STR_CLAUDE_LINK_ORIGIN), position);
+  const std::string here = describe(tr(STR_CLAUDE_THIS_PAGE), shownPage);
+  const char* options[] = {origin.c_str(), here.c_str()};
   popup.showMessage(tr(STR_ASK_CLAUDE), tr(STR_CLAUDE_WHICH_PAGE), options, 2, 0, [this](const int index) {
     if (index == 1) {
       position = std::move(shownPage);
@@ -272,8 +283,14 @@ bool AskClaudeActivity::cancelRequested(void* context) {
   if (self->cancelled) return true;
   auto& input = self->mappedInput;
   input.update(true);
-  if (input.wasPressed(MappedInputManager::Button::Back) || input.wasReleased(MappedInputManager::Button::Back) ||
-      input.wasHomeGesture()) {
+  // A button seen moving gets a second sample past the SDK's debounce, as
+  // CrossPointWebServerActivity does during uploads.
+  if (gpio.rawInputActive()) {
+    delay(6);
+    input.update(true);
+  }
+  if (input.isPressed(MappedInputManager::Button::Back) || input.wasPressed(MappedInputManager::Button::Back) ||
+      input.wasReleased(MappedInputManager::Button::Back) || input.wasHomeGesture()) {
     self->cancelled = true;
     // A held Back key's release must not also close the screen that follows.
     self->ignoreBackRelease = input.isPressed(MappedInputManager::Button::Back);
@@ -310,7 +327,13 @@ void AskClaudeActivity::onText(void* context, const char* text, const size_t len
 bool AskClaudeActivity::onPrepareProgress(void* context, const int done, const int total) {
   auto* self = static_cast<AskClaudeActivity*>(context);
   resetTaskWatchdogIfSubscribed();
-  if (cancelRequested(context)) return false;
+  // Cached spine files take only an SD open each: read input at the network
+  // client's rate, not once per file.
+  if (millis() - self->lastPrepareCheckMs >= forkclaude::ClaudeClient::CANCEL_CHECK_MS) {
+    const bool stop = cancelRequested(context);
+    self->lastPrepareCheckMs = millis();
+    if (stop) return false;
+  }
   if (total > 1 && millis() - self->lastPaintMs >= 1000) {
     {
       RenderLock lock;
@@ -364,7 +387,7 @@ bool AskClaudeActivity::buildFirstMessage() {
   }
   usedChapterStart = written.usedChapterStart;
   leftOutEarlyChapters = written.leftOutEarlyChapters;
-  LOG_INF("CLAUDE", "Request body %u bytes, book text %u bytes%s%s", static_cast<unsigned>(body.size()),
+  LOG_INF("CLAUDE", "Book prompt %u bytes, book text %u bytes%s%s", static_cast<unsigned>(body.size()),
           static_cast<unsigned>(written.textBytes), usedChapterStart ? ", up to chapter start" : "",
           leftOutEarlyChapters ? ", earliest chapters left out" : "");
   bodyReady = true;

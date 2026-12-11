@@ -128,6 +128,7 @@ class AskClaudeActivity final : public Activity {
   bool wifiUsed = false;
   bool wifiOn = false;
   uint32_t lastInputMs = 0;
+  uint32_t lastPrepareCheckMs = 0;
 };
 
 #endif
