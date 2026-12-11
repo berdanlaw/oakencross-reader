@@ -1,0 +1,32 @@
+// Link stubs for the layout cross-check; copied from
+// test/chapter_html_slim_parser/ParserLinkStubs.cpp without the entity stub,
+// because these tests link the real entity table.
+#include <BidiUtils.h>
+#include <Epub.h>
+#include <Epub/Page.h>
+#include <Epub/TokenBoundary.h>
+#include <Epub/blocks/ImageBlock.h>
+#include <Epub/blocks/TextBlock.h>
+#include <Epub/converters/ImageDecoderFactory.h>
+#include <Epub/converters/ImageToFramebufferDecoder.h>
+#include <Epub/hyphenation/Hyphenator.h>
+#include <GfxRenderer.h>
+
+bool isExplicitHyphen(uint32_t) { return false; }
+bool isSoftHyphen(uint32_t) { return false; }
+
+std::vector<Hyphenator::BreakInfo> Hyphenator::breakOffsets(const std::string&, bool) { return {}; }
+
+ImageBlock::ImageBlock(const std::string& imagePath, const std::string& srcPath, int16_t width, int16_t height)
+    : imagePath(imagePath), srcPath(srcPath), width(width), height(height) {}
+
+bool ImageDecoderFactory::isFormatSupported(const std::string& path) {
+  return Epub::enableGifProbeForTest && path.ends_with(".gif");
+}
+ImageToFramebufferDecoder* ImageDecoderFactory::getDecoder(const std::string&) { return nullptr; }
+
+void ImageBlock::render(GfxRenderer&, int, int) {}
+void ImageBlock::renderPlaceholder(GfxRenderer&, int, int) const {}
+bool ImageBlock::needsDecode() const { return false; }
+bool ImageBlock::serialize(HalFile&) { return false; }
+std::unique_ptr<ImageBlock> ImageBlock::deserialize(HalFile&) { return nullptr; }

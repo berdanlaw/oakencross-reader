@@ -69,6 +69,10 @@ class Epub {
   const std::string& getPath() const;
   // Empty unless the encrypted-entry accessor failed to open.
   const std::string& getProtectionError() const { return protectionError; }
+#if defined(FORK_ASK_CLAUDE) && FORK_ASK_CLAUDE
+  // FORK: Ask Claude is not offered for protected books (docs/fork/, spec AC-24).
+  bool isProtected() const { return decryptor != nullptr; }
+#endif
   const std::string& getTitle() const;
   const std::string& getAuthor() const;
   const std::string& getLanguage() const;

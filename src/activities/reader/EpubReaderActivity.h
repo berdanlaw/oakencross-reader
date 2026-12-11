@@ -219,6 +219,10 @@ class EpubReaderActivity final : public ReaderActivity {
   void openClippings();
   void applyProgressChange(const ProgressChangeResult& progress);
   bool launchKOReaderSync();
+#if defined(FORK_ASK_CLAUDE) && FORK_ASK_CLAUDE
+  // FORK: hands the current page to Ask Claude (docs/fork/, spec AC-1).
+  void launchAskClaude(std::string selection);
+#endif
   unsigned long confirmLongPressThreshold() const;
   void toggleAutoPageTurn(uint8_t selectedPageTurnOption);
   void loadCachedBookmarks();

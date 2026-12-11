@@ -8,6 +8,9 @@
 #include "CrossPointSettings.h"
 #include "KOReaderCredentialStore.h"
 #include "MappedInputManager.h"
+#if defined(FORK_ASK_CLAUDE) && FORK_ASK_CLAUDE
+#include "fork/claude/ClaudeReaderHooks.h"  // FORK: Ask Claude menu entries
+#endif
 #include "ReaderUtils.h"
 #include "components/UITheme.h"
 #include "util/PluginEvents.h"
@@ -77,6 +80,15 @@ void EpubReaderMenuActivity::buildMenuItems(std::vector<MenuItem>& items, const 
   if (hasClippings) {
     items.push_back({MenuAction::VIEW_CLIPPINGS, StrId::STR_VIEW_CLIPPINGS});
   }
+#if defined(FORK_ASK_CLAUDE) && FORK_ASK_CLAUDE
+  // FORK: Ask Claude entries, hidden for protected books (docs/fork/, spec AC-24).
+  if (forkclaude::readerAskAvailable()) {
+    items.push_back({MenuAction::ASK_CLAUDE, StrId::STR_ASK_CLAUDE});
+  }
+  if (forkclaude::readerHasNotes()) {
+    items.push_back({MenuAction::CLAUDE_NOTES, StrId::STR_CLAUDE_NOTES});
+  }
+#endif
   if (!slideSwitchOwns(CrossPointSettings::SLIDE_SWITCH_NIGHT_MODE)) {
     items.push_back({MenuAction::NIGHT_MODE, StrId::STR_NIGHT_MODE});
   }

@@ -41,7 +41,14 @@ struct PageResult {
 };
 
 struct ClippingResult {
-  enum class Action : uint8_t { Clip, Lookup, Bookmark };
+  enum class Action : uint8_t {
+    Clip,
+    Lookup,
+    Bookmark,
+#if defined(FORK_ASK_CLAUDE) && FORK_ASK_CLAUDE
+    AskClaude,  // FORK: Ask Claude selection action (docs/fork/, spec AC-1)
+#endif
+  };
   Action action = Action::Clip;
   std::string text;
   uint16_t startPageOffset = 0;

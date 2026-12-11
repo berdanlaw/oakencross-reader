@@ -38,6 +38,10 @@ class ClipSelectionActivity final : public Activity {
 
   // Restore a previous selection (page offsets relative to the first page) on enter.
   void setInitialSelection(const Selection& selection) { initialSelection = selection; }
+#if defined(FORK_ASK_CLAUDE) && FORK_ASK_CLAUDE
+  // FORK: offer Ask Claude in the selection actions (docs/fork/, spec AC-1).
+  void setAskClaudeAvailable(const bool available) { askClaude = available; }
+#endif
 
   void onEnter() override;
   void loop() override;
@@ -69,7 +73,17 @@ class ClipSelectionActivity final : public Activity {
   const Page& pageAt(size_t index) const { return *(borrowedPages.empty() ? pages[index] : borrowedPages[index]); }
   bool isLookup() const { return mode != Mode::Clip; }
   int firstAction() const { return lookupAvailable ? 0 : 1; }
-  int actionCount() const { return mode == Mode::DefinitionLookup ? 1 : 3 - firstAction(); }
+  int actionCount() const {
+    return mode == Mode::DefinitionLookup ? 1
+                                          : 3 - firstAction()
+#if defined(FORK_ASK_CLAUDE) && FORK_ASK_CLAUDE
+                                                + (askClaude ? 1 : 0)  // FORK: Ask Claude action
+#endif
+        ;
+  }
+#if defined(FORK_ASK_CLAUDE) && FORK_ASK_CLAUDE
+  bool askClaude = false;  // FORK: set by setAskClaudeAvailable()
+#endif
   int actionAt(int x, int y) const;
   int closestInRow(uint16_t row, int centerX) const;
   int wordAt(int x, int y) const;

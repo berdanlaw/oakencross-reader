@@ -31,6 +31,12 @@ class EpubReaderMenuActivity final : public UiListActivity {
     SYNC,
     DELETE_CACHE,
     DICTIONARY
+#if defined(FORK_ASK_CLAUDE) && FORK_ASK_CLAUDE
+    // FORK: Ask Claude reader menu entries (docs/fork/, spec AC-1, AC-41).
+    ,
+    ASK_CLAUDE,
+    CLAUDE_NOTES
+#endif
   };
 
   struct MenuItem {
@@ -57,7 +63,11 @@ class EpubReaderMenuActivity final : public UiListActivity {
   // fixed-capacity array avoids any heap allocation for the row list. Labels
   // are set once in the constructor (buildMenuRowItems()); buildScreen()
   // only refreshes rows whose values reflect live state.
-  static constexpr size_t MAX_MENU_ITEMS = 19;
+  static constexpr size_t MAX_MENU_ITEMS = 19
+#if defined(FORK_ASK_CLAUDE) && FORK_ASK_CLAUDE
+                                           + 2  // FORK: Ask Claude, Claude notes
+#endif
+      ;
   freeink::ui::ListItem menuRowItems[MAX_MENU_ITEMS]{};
   void buildMenuRowItems();
 

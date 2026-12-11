@@ -364,12 +364,14 @@ class CrossPointWebServer::RouteHandler final : public RequestHandler {
         {"/api/wifi", HTTP_GET, [](S& s) { s.handleGetWifiNetworks(); }, nullptr},
         {"/api/wifi", HTTP_POST, [](S& s) { s.handlePostWifiNetwork(); }, nullptr},
         {"/api/wifi/delete", HTTP_POST, [](S& s) { s.handleDeleteWifiNetwork(); }, nullptr},
-    // FORK: Ask Claude key page (docs/fork/)
+    // FORK: Ask Claude key and settings page (docs/fork/)
 #if defined(FORK_ASK_CLAUDE) && FORK_ASK_CLAUDE
         {"/claude", HTTP_GET, [](S& s) { forkclaude::handleKeyPage(*s.server); }, nullptr},
         {"/api/claude/key", HTTP_GET, [](S& s) { forkclaude::handleGetKeyStatus(*s.server); }, nullptr},
         {"/api/claude/key", HTTP_POST, [](S& s) { forkclaude::handlePostKey(*s.server); }, nullptr},
         {"/api/claude/key/delete", HTTP_POST, [](S& s) { forkclaude::handleDeleteKey(*s.server); }, nullptr},
+        {"/api/claude/settings", HTTP_GET, [](S& s) { forkclaude::handleGetSettings(*s.server); }, nullptr},
+        {"/api/claude/settings", HTTP_POST, [](S& s) { forkclaude::handlePostSettings(*s.server); }, nullptr},
 #endif
     };
     for (const Route& route : ROUTES) {

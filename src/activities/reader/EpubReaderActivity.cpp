@@ -60,6 +60,13 @@
 #include "clippings/ClippingsManager.h"
 #include "components/UITheme.h"
 #include "fontIds.h"
+#if defined(FORK_ASK_CLAUDE) && FORK_ASK_CLAUDE
+// FORK: Ask Claude (docs/fork/)
+#include "fork/claude/AskClaudeActivity.h"
+#include "fork/claude/ClaudeAnchor.h"
+#include "fork/claude/ClaudeNotesActivity.h"
+#include "fork/claude/ClaudeReaderHooks.h"
+#endif
 #include "sync/SyncEngine.h"
 #include "util/BookmarkUtil.h"
 #include "util/ButtonNavigator.h"
@@ -303,6 +310,9 @@ bool EpubReaderActivity::loadBook() {
   });
 
   epub->setupCacheDir();
+#if defined(FORK_ASK_CLAUDE) && FORK_ASK_CLAUDE
+  forkclaude::setReaderBook(*epub);  // FORK: Ask Claude menu state
+#endif
 
   bool progressLoaded = false;
   HalFile f;
@@ -618,6 +628,9 @@ void EpubReaderActivity::startClipSelection(const int initialX, const int initia
   auto activity = makeUniqueNoThrow<ClipSelectionActivity>(renderer, mappedInput, std::move(pages), marginLeft,
                                                            marginTop, initialX, initialY, mode);
   if (activity && restoreSelection.valid) activity->setInitialSelection(restoreSelection);
+#if defined(FORK_ASK_CLAUDE) && FORK_ASK_CLAUDE
+  if (activity) activity->setAskClaudeAvailable(forkclaude::readerAskAvailable());  // FORK: Ask Claude action
+#endif
   if (!activity) {
     LOG_ERR("CLIP", "Failed to allocate clipping selection activity");
     requestUpdate();
@@ -644,6 +657,13 @@ void EpubReaderActivity::startClipSelection(const int initialX, const int initia
       requestUpdate();
       return;
     }
+#if defined(FORK_ASK_CLAUDE) && FORK_ASK_CLAUDE
+    // FORK: Ask Claude about the selection; the page is now where it ends.
+    if (clipping.action == ClippingResult::Action::AskClaude) {
+      launchAskClaude(clipping.text);
+      return;
+    }
+#endif
     if (clipping.action == ClippingResult::Action::Lookup) {
       auto page = section ? section->loadPage(section->currentPage) : nullptr;
       if (!page) {
@@ -1405,6 +1425,19 @@ void EpubReaderActivity::onReaderMenuConfirm(EpubReaderMenuActivity::MenuAction 
       addBookmark();
       break;
     }
+#if defined(FORK_ASK_CLAUDE) && FORK_ASK_CLAUDE
+    // FORK: Ask Claude reader menu entries (docs/fork/).
+    case EpubReaderMenuActivity::MenuAction::ASK_CLAUDE: {
+      launchAskClaude(std::string());
+      break;
+    }
+    case EpubReaderMenuActivity::MenuAction::CLAUDE_NOTES: {
+      startActivityForResult(
+          std::make_unique<ClaudeNotesActivity>(renderer, mappedInput, forkclaude::readerNotesPath()),
+          [this](const ActivityResult&) { requestUpdate(); });
+      break;
+    }
+#endif
   }
 }
 
@@ -1488,6 +1521,37 @@ bool EpubReaderActivity::launchKOReaderSync() {
       renderer, mappedInput, savedEpubPath, localPos, std::move(localKoPos), std::move(localChapterName)));
   return true;
 }
+
+#if defined(FORK_ASK_CLAUDE) && FORK_ASK_CLAUDE
+// FORK: hands the reading position to Ask Claude and replaces the reader, like
+// launchKOReaderSync(). The reader's own exit (onExit, destructor) frees the
+// book before Ask Claude needs the memory; closing Ask Claude reopens the book.
+void EpubReaderActivity::launchAskClaude(std::string selection) {
+  if (!epub || !section) return;
+  flushReaderSession();
+  RenderLock renderLock;
+
+  forkclaude::AskStart start;
+  start.shownPage = forkclaude::positionAt(*epub, *section, currentSpineIndex, currentSpineIndex, section->currentPage);
+  start.shownPage.bookPercent = bookPercentFor(chapterPosition());
+  // After followed links the shown page can be ahead of the reading position.
+  forkclaude::BookSpot saved[MAX_FOOTNOTE_DEPTH];
+  for (int i = 0; i < footnoteDepth; i++) saved[i] = {savedPositions[i].spineIndex, savedPositions[i].pageNumber};
+  const auto anchor = forkclaude::askAnchor({currentSpineIndex, section->currentPage}, saved, footnoteDepth);
+  start.askWhich = anchor.spine != currentSpineIndex || anchor.page != section->currentPage;
+  start.reading = start.askWhich ? forkclaude::positionAt(*epub, *section, currentSpineIndex, anchor.spine, anchor.page)
+                                 : start.shownPage;
+  if (!saveProgress(currentSpineIndex, section->currentPage, section->estimatedTotalPages())) {
+    pendingSyncSaveError = true;
+    requestUpdate();
+    return;
+  }
+  // The destructor would move a finished book while Ask Claude uses its path.
+  pendingReadFolderMove = false;
+  activityManager.replaceActivity(std::make_unique<AskClaudeActivity>(
+      renderer, mappedInput, std::move(start), std::move(selection), epub->getTitle(), epub->getAuthor()));
+}
+#endif
 
 void EpubReaderActivity::applyInitialOrientation() {
   ReaderActivity::applyInitialOrientation();
@@ -3412,7 +3476,12 @@ void EpubReaderActivity::navigateToHref(const std::string& hrefStr, const bool s
   if (savePosition) {
     // Full: drop the oldest entry so Back always returns from the newest jump.
     if (footnoteDepth == MAX_FOOTNOTE_DEPTH) {
+#if defined(FORK_ASK_CLAUDE) && FORK_ASK_CLAUDE
+      // FORK: keep entry 0, where reading left off; Ask Claude bounds its text by it (docs/fork/, AC-11).
+      std::copy(savedPositions + 2, savedPositions + MAX_FOOTNOTE_DEPTH, savedPositions + 1);
+#else
       std::copy(savedPositions + 1, savedPositions + MAX_FOOTNOTE_DEPTH, savedPositions);
+#endif
       footnoteDepth--;
     }
     // A child screen (menu, footnote list) may have released the section;

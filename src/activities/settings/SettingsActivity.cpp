@@ -41,9 +41,9 @@
 #include "components/UiAppHelpers.h"
 #include "fontIds.h"
 #include "util/PluginEvents.h"
-// FORK: Ask Claude network test (docs/fork/)
+// FORK: Ask Claude settings (docs/fork/)
 #if defined(FORK_ASK_CLAUDE) && FORK_ASK_CLAUDE
-#include "fork/claude/ClaudeNetworkTestActivity.h"
+#include "fork/claude/ClaudeSettingsActivity.h"
 #endif
 
 namespace fui = freeink::ui;
@@ -205,9 +205,9 @@ void SettingsActivity::rebuildSettings() {
   addAction(SettingsSection::Network, StrId::STR_KOREADER_SYNC, SettingAction::KOReaderSync);
   addAction(SettingsSection::Network, StrId::STR_OPDS_SERVERS, SettingAction::OPDSBrowser);
   addAction(SettingsSection::Network, StrId::STR_PLUGINS, SettingAction::Plugins);
-  // FORK: Ask Claude network test (docs/fork/)
+  // FORK: Ask Claude settings (docs/fork/, spec AC-35)
 #if defined(FORK_ASK_CLAUDE) && FORK_ASK_CLAUDE
-  addAction(SettingsSection::Network, StrId::STR_CLAUDE_TEST, SettingAction::ClaudeNetworkTest);
+  addAction(SettingsSection::Network, StrId::STR_ASK_CLAUDE, SettingAction::AskClaude);
 #endif
 
   // OTA fetches this board's own release asset (see OtaUpdater); boards whose
@@ -565,13 +565,13 @@ void SettingsActivity::toggleSelectedSetting() {
           LOG_ERR("SETTINGS", "OOM: KeyboardLayoutsActivity");
         }
         break;
-        // FORK: Ask Claude network test (docs/fork/)
+        // FORK: Ask Claude settings (docs/fork/)
 #if defined(FORK_ASK_CLAUDE) && FORK_ASK_CLAUDE
-      case SettingAction::ClaudeNetworkTest:
-        if (auto activity = makeUniqueNoThrow<ClaudeNetworkTestActivity>(renderer, mappedInput)) {
+      case SettingAction::AskClaude:
+        if (auto activity = makeUniqueNoThrow<ClaudeSettingsActivity>(renderer, mappedInput)) {
           startActivityForResult(std::move(activity), resultHandler);
         } else {
-          LOG_ERR("SETTINGS", "OOM: ClaudeNetworkTestActivity");
+          LOG_ERR("SETTINGS", "OOM: ClaudeSettingsActivity");
         }
         break;
 #endif

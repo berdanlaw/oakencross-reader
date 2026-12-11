@@ -38,9 +38,9 @@ enum class SettingAction {
   ControlsFront,
   ControlsSide,
   ControlsTouch,
-// FORK: Ask Claude network test (docs/fork/)
+// FORK: Ask Claude settings (docs/fork/)
 #if defined(FORK_ASK_CLAUDE) && FORK_ASK_CLAUDE
-  ClaudeNetworkTest,
+  AskClaude,
 #endif
   About,
 };
