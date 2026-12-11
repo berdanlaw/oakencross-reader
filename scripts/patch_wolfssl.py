@@ -1,3 +1,4 @@
+import os
 from pathlib import Path
 
 Import("env")
@@ -25,6 +26,12 @@ OVERRIDES = f"""
 #ifndef FREEINK_WOLFSSL_DEBUG
 #undef DEBUG_WOLFSSL
 #endif
+/* Seed every wolfSSL random generator from the hardware RNG. Arduino-wolfSSL's
+   own wc_GenerateSeed() reads libc random(), a software generator, so TLS and
+   device keys would be predictable. esp_fill_random() is truly random while
+   Wi-Fi or Bluetooth is on, as it is whenever keys are made. */
+#include <esp_random.h>
+#define CUSTOM_RAND_GENERATE_SEED(output, size) (esp_fill_random((output), (size)), 0)
 """
 
 
@@ -33,11 +40,18 @@ def patch_user_settings(path: Path) -> None:
     if MARKER in text:
         text = text.split(MARKER, 1)[0].rstrip()
     path.write_text(text + OVERRIDES + "\n")
-    print(f"Patched wolfSSL settings: {path.relative_to(PROJECT_DIR)}")
+    print(f"Patched wolfSSL settings: {os.path.relpath(path, PROJECT_DIR)}")
 
 
-for settings in PROJECT_DIR.glob(".pio/libdeps/*/Arduino-wolfSSL/src/user_settings.h"):
+LIBDEPS_DIR = Path(env.subst("$PROJECT_LIBDEPS_DIR"))
+for settings in LIBDEPS_DIR.glob("*/Arduino-wolfSSL/src/user_settings.h"):
     patch_user_settings(settings)
+
+# A build without the overrides would seed wolfSSL from libc random(). Clean
+# targets run before libraries are installed, so they skip the check.
+current = LIBDEPS_DIR / env["PIOENV"] / "Arduino-wolfSSL/src/user_settings.h"
+if not env.IsCleanTarget() and (not current.is_file() or MARKER not in current.read_text()):
+    raise RuntimeError(f"wolfSSL overrides missing (file absent or not patched): {current}")
 
 
 # SecureClient::reserveFullRecord() grows the input buffer once per download
