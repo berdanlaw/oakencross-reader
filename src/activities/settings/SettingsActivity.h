@@ -42,6 +42,10 @@ enum class SettingAction {
 #if defined(FORK_ASK_CLAUDE) && FORK_ASK_CLAUDE
   AskClaude,
 #endif
+// FORK: Reading Lock (docs/fork/)
+#if defined(FORK_READING_LOCK) && FORK_READING_LOCK
+  ReadingLock,
+#endif
   About,
 };
 

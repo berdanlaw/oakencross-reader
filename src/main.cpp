@@ -55,6 +55,11 @@
 #include "util/ScreenshotUtil.h"
 #include "util/SlideSwitch.h"
 #include "util/Timezones.h"
+// FORK: Reading Lock (docs/fork/)
+#if defined(FORK_READING_LOCK) && FORK_READING_LOCK
+#include "fork/lock/ReadingLock.h"
+#include "fork/lock/ReadingLockHooks.h"
+#endif
 
 #if CROSSPOINT_VECTOR_FONTS
 // Rendering (incl. FreeType TTF rasterization) runs on the Arduino loop task.
@@ -802,6 +807,9 @@ void setup() {
   // Restore the monotonic clock floor before anything reads time() (event
   // timestamps, loan-expiry checks).
   trustedtime::init();
+#if defined(FORK_READING_LOCK) && FORK_READING_LOCK
+  forklock::begin();  // FORK: load the Reading Lock and apply releases due (docs/fork/, spec RL-20)
+#endif
   bleturner::begin(pageturner::host, SETTINGS.ble);
 
   switch (wakeupReason) {
@@ -921,6 +929,12 @@ void setup() {
   } else if (rebootedFromPanic) {
     // If we rebooted from a panic, go to crash report screen to show the panic info
     activityManager.goToCrashReport();
+#if defined(FORK_READING_LOCK) && FORK_READING_LOCK
+    // FORK: /UNLOCK.TXT, checked at every normal boot; leaving USB drive mode
+    // restarts the device, so this also covers it (docs/fork/, spec RL-25).
+  } else if (auto lockScreen = forklock::bootScreen(renderer, mappedInputManager)) {
+    activityManager.replaceActivity(std::move(lockScreen));
+#endif
   } else if (resume == BootResume::Silent && snapshotTarget == SILENT_REBOOT_TARGET_READER &&
              !APP_STATE.openEpubPath.empty()) {
     activityManager.goToReader(APP_STATE.openEpubPath);
@@ -1013,6 +1027,9 @@ void loop() {
 
   // After the exclusive-storage return: it saves settings to the SD card.
   handleSlideSwitch();
+#if defined(FORK_READING_LOCK) && FORK_READING_LOCK
+  forklock::tick();  // FORK: once-a-minute Reading Lock release check (docs/fork/, spec RL-20)
+#endif
   halTiltSensor.update(SETTINGS.tiltPageTurn, SETTINGS.orientation, activityManager.isReaderActivity());
 
   // Under the render lock, so a step never overlaps the themes' gauge reads.

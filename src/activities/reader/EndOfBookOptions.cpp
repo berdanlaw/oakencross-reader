@@ -15,6 +15,9 @@
 #include "fontIds.h"
 #include "util/ButtonNavigator.h"
 #include "util/NextBookFinder.h"
+#if defined(FORK_READING_LOCK) && FORK_READING_LOCK
+#include "fork/lock/ReadingLock.h"  // FORK: Reading Lock (docs/fork/)
+#endif
 
 namespace fui = freeink::ui;
 
@@ -36,8 +39,15 @@ void EndOfBookOptions::loadOnce(const std::string& currentBookPath) {
   }
   folder = FsHelpers::extractFolderPath(currentBookPath);
   names = NextBookFinder::findNextBooks(currentBookPath, MAX_SUGGESTIONS);
+  bool showMenu = !names.empty();
+#if defined(FORK_READING_LOCK) && FORK_READING_LOCK
+  // FORK: other books stay hidden while locked; offer Replace (docs/fork/, spec RL-11, RL-31).
+  offerReplace = forklock::hidesOtherBooks();
+  if (offerReplace) names.clear();
+  showMenu = showMenu || offerReplace;
+#endif
   selector.store(0, std::memory_order_relaxed);
-  if (!names.empty()) {
+  if (showMenu) {
     // One-time app setup on the render task, before the first render/route.
     resetUi();
     app.on(ACTION_ROW, &EndOfBookOptions::onRowEvent, this);
@@ -62,6 +72,16 @@ void EndOfBookOptions::buildRowItems() {
     rowItems[rowCount] = item;
     rowCount++;
   }
+#if defined(FORK_READING_LOCK) && FORK_READING_LOCK
+  if (offerReplace && rowCount < MAX_ROWS) {  // FORK: Replace this book
+    rowLabels[rowCount] = tr(STR_LOCK_REPLACE_BOOK);
+    fui::ListItem item;
+    item.label = rowLabels[rowCount].c_str();
+    item.actionValue = static_cast<int16_t>(rowCount);
+    rowItems[rowCount] = item;
+    rowCount++;
+  }
+#endif
   if (rowCount < MAX_ROWS) {
     rowLabels[rowCount] = tr(STR_EOB_HOME);
     fui::ListItem item;
@@ -72,7 +92,13 @@ void EndOfBookOptions::buildRowItems() {
   }
 }
 
-bool EndOfBookOptions::menuActive() const { return isLoaded.load(std::memory_order_acquire) && !names.empty(); }
+bool EndOfBookOptions::menuActive() const {
+  if (!isLoaded.load(std::memory_order_acquire)) return false;
+#if defined(FORK_READING_LOCK) && FORK_READING_LOCK
+  if (offerReplace) return true;  // FORK: the Replace row
+#endif
+  return !names.empty();
+}
 
 std::string EndOfBookOptions::fullPath(const size_t index) const {
   if (index >= names.size()) {
@@ -83,7 +109,8 @@ std::string EndOfBookOptions::fullPath(const size_t index) const {
 
 void EndOfBookOptions::onRowEvent(const fui::ActionEvent& event, void* user) {
   auto* self = static_cast<EndOfBookOptions*>(user);
-  if (event.value < 0 || event.value > static_cast<int16_t>(self->names.size())) return;
+  // FORK: bounded by rowCount, which also counts the Reading Lock Replace row.
+  if (event.value < 0 || event.value >= static_cast<int16_t>(self->rowCount)) return;
   self->selector.store(event.value, std::memory_order_relaxed);
   // The tapped row leaves this screen (open book or home); a lingering flash
   // would gray an unrelated element on the next render.
@@ -106,6 +133,9 @@ EndOfBookOptions::Action EndOfBookOptions::handleMenuInput(const MappedInputMana
       }
       return Action::OpenBook;
     }
+#if defined(FORK_READING_LOCK) && FORK_READING_LOCK
+    if (offerReplace && tappedRow == static_cast<int>(names.size())) return Action::ReplaceBook;  // FORK
+#endif
     return Action::GoHome;  // "Home" row tapped
   }
   if (route.routed && app.invalidated()) {
@@ -120,6 +150,9 @@ EndOfBookOptions::Action EndOfBookOptions::handleMenuInput(const MappedInputMana
       }
       return Action::OpenBook;
     }
+#if defined(FORK_READING_LOCK) && FORK_READING_LOCK
+    if (offerReplace && selectedIndex == static_cast<int>(names.size())) return Action::ReplaceBook;  // FORK
+#endif
     return Action::GoHome;  // "Home" entry selected
   }
 
@@ -139,7 +172,7 @@ EndOfBookOptions::Action EndOfBookOptions::handleMenuInput(const MappedInputMana
   const auto triggered = [&](const MappedInputManager::Button button) {
     return usePress ? input.wasPressed(button) : input.wasReleased(button);
   };
-  const int itemCount = static_cast<int>(names.size()) + 1;  // + "Home" entry
+  const int itemCount = static_cast<int>(rowCount);  // FORK: every row, Replace included
   if (triggered(MappedInputManager::Button::NavPrevious)) {
     selector.store(ButtonNavigator::previousIndex(selectedIndex, itemCount), std::memory_order_relaxed);
     return Action::Redraw;
@@ -200,7 +233,8 @@ void EndOfBookOptions::render(GfxRenderer& renderer, const MappedInputManager& i
   const int subtitleY = titleY + renderer.getLineHeight(UI_12_FONT_ID) + metrics.verticalSpacing;
 
   UITheme::drawCenteredText(renderer, safe, UI_12_FONT_ID, titleY, tr(STR_END_OF_BOOK), true, EpdFontFamily::BOLD);
-  UITheme::drawCenteredText(renderer, safe, UI_10_FONT_ID, subtitleY, tr(STR_EOB_CONTINUE_WITH));
+  // FORK: no "Continue with" over the Reading Lock's Replace row alone.
+  if (!names.empty()) UITheme::drawCenteredText(renderer, safe, UI_10_FONT_ID, subtitleY, tr(STR_EOB_CONTINUE_WITH));
 
   // The list renders through the FreeInkApp so its rows register touch hit
   // rects; renderUi re-derives the device context, picking up any rotation

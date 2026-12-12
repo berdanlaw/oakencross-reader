@@ -67,6 +67,11 @@
 #include "fork/claude/ClaudeNotesActivity.h"
 #include "fork/claude/ClaudeReaderHooks.h"
 #endif
+#if defined(FORK_READING_LOCK) && FORK_READING_LOCK
+// FORK: Mark as Finished (docs/fork/)
+#include "fork/lock/FinishedStore.h"
+#include "fork/lock/ReadingLockHooks.h"
+#endif
 #include "sync/SyncEngine.h"
 #include "util/BookmarkUtil.h"
 #include "util/ButtonNavigator.h"
@@ -312,6 +317,9 @@ bool EpubReaderActivity::loadBook() {
   epub->setupCacheDir();
 #if defined(FORK_ASK_CLAUDE) && FORK_ASK_CLAUDE
   forkclaude::setReaderBook(*epub);  // FORK: Ask Claude menu state
+#endif
+#if defined(FORK_READING_LOCK) && FORK_READING_LOCK
+  forkfinish::setReaderBook(epub->getPath());  // FORK: Mark as Finished menu state
 #endif
 
   bool progressLoaded = false;
@@ -1435,6 +1443,20 @@ void EpubReaderActivity::onReaderMenuConfirm(EpubReaderMenuActivity::MenuAction 
       startActivityForResult(
           std::make_unique<ClaudeNotesActivity>(renderer, mappedInput, forkclaude::readerNotesPath()),
           [this](const ActivityResult&) { requestUpdate(); });
+      break;
+    }
+#endif
+#if defined(FORK_READING_LOCK) && FORK_READING_LOCK
+    // FORK: Mark as Finished, after a 2-second hold (docs/fork/, spec MF-1).
+    case EpubReaderMenuActivity::MenuAction::MARK_FINISHED:
+    case EpubReaderMenuActivity::MenuAction::MARK_UNREAD: {
+      const bool finished = action == EpubReaderMenuActivity::MenuAction::MARK_FINISHED;
+      auto screen = forklock::markScreen(renderer, mappedInput, epub->getTitle(), finished);
+      if (!screen) break;
+      startActivityForResult(std::move(screen), [this, finished](const ActivityResult& result) {
+        if (!result.isCancelled) forkfinish::applyMark(epub->getPath(), finished);
+        requestUpdate();
+      });
       break;
     }
 #endif

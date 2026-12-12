@@ -22,6 +22,9 @@ class ReaderActivity : public Activity {
   ReaderSession readerSession;
   std::atomic<bool> pageRendered{false};
   bool bookRemembered = false;
+#if defined(FORK_READING_LOCK) && FORK_READING_LOCK
+  bool endOfBookNoted = false;  // FORK: Mark as Finished at the end screen (docs/fork/, spec MF-2)
+#endif
   void markPageRendered() { pageRendered.store(true, std::memory_order_release); }
   void rememberBookOnceRendered();
 

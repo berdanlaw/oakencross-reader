@@ -11,6 +11,9 @@
 #if defined(FORK_ASK_CLAUDE) && FORK_ASK_CLAUDE
 #include "fork/claude/ClaudeReaderHooks.h"  // FORK: Ask Claude menu entries
 #endif
+#if defined(FORK_READING_LOCK) && FORK_READING_LOCK
+#include "fork/lock/FinishedStore.h"  // FORK: Mark as Finished menu entries
+#endif
 #include "ReaderUtils.h"
 #include "components/UITheme.h"
 #include "util/PluginEvents.h"
@@ -87,6 +90,19 @@ void EpubReaderMenuActivity::buildMenuItems(std::vector<MenuItem>& items, const 
   }
   if (forkclaude::readerHasNotes()) {
     items.push_back({MenuAction::CLAUDE_NOTES, StrId::STR_CLAUDE_NOTES});
+  }
+#endif
+#if defined(FORK_READING_LOCK) && FORK_READING_LOCK
+  // FORK: Mark as finished, or unread unless a lock holds the book (docs/fork/, spec MF-1).
+  switch (forkfinish::readerEntry()) {
+    case forkfinish::ReaderEntry::MarkFinished:
+      items.push_back({MenuAction::MARK_FINISHED, StrId::STR_MARK_FINISHED});
+      break;
+    case forkfinish::ReaderEntry::MarkUnread:
+      items.push_back({MenuAction::MARK_UNREAD, StrId::STR_MARK_UNREAD});
+      break;
+    case forkfinish::ReaderEntry::None:
+      break;
   }
 #endif
   if (!slideSwitchOwns(CrossPointSettings::SLIDE_SWITCH_NIGHT_MODE)) {

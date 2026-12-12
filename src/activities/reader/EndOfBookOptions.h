@@ -15,7 +15,16 @@ class MappedInputManager;
 // plain-title look and behavior.
 class EndOfBookOptions : private UiAppHost {
  public:
-  enum class Action { None, Redraw, OpenBook, GoHome, LastPage };
+  enum class Action {
+    None,
+    Redraw,
+    OpenBook,
+    GoHome,
+    LastPage,
+#if defined(FORK_READING_LOCK) && FORK_READING_LOCK
+    ReplaceBook,  // FORK: Reading Lock "Replace this book" (docs/fork/, spec RL-31)
+#endif
+  };
 
   static constexpr size_t MAX_SUGGESTIONS = 3;
 
@@ -56,6 +65,11 @@ class EndOfBookOptions : private UiAppHost {
   // Main-task selection updates may overlap a repaint on the render task.
   std::atomic<int> selector{0};
   std::atomic<bool> isLoaded{false};
+#if defined(FORK_READING_LOCK) && FORK_READING_LOCK
+  // FORK: while locked, no suggestions; a Replace row instead. Set in
+  // loadOnce() and published with isLoaded.
+  bool offerReplace = false;
+#endif
 
   // Row storage, built once in loadOnce() (same acquire/release publication
   // point as names — see isLoaded above) rather than per-render in

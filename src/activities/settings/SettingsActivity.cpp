@@ -45,6 +45,10 @@
 #if defined(FORK_ASK_CLAUDE) && FORK_ASK_CLAUDE
 #include "fork/claude/ClaudeSettingsActivity.h"
 #endif
+// FORK: Reading Lock (docs/fork/)
+#if defined(FORK_READING_LOCK) && FORK_READING_LOCK
+#include "fork/lock/ReadingLockActivity.h"
+#endif
 
 namespace fui = freeink::ui;
 
@@ -197,6 +201,10 @@ void SettingsActivity::rebuildSettings() {
   addAction(SettingsSection::Reader, StrId::STR_CLEAR_READING_CACHE, SettingAction::ClearCache);
 
   addAction(SettingsSection::Library, StrId::STR_LIBRARY_REBUILD, SettingAction::RefreshLibrary);
+  // FORK: Reading Lock (docs/fork/, spec RL-1)
+#if defined(FORK_READING_LOCK) && FORK_READING_LOCK
+  addAction(SettingsSection::Library, StrId::STR_READING_LOCK, SettingAction::ReadingLock);
+#endif
 
   addAction(SettingsSection::Network, StrId::STR_WIFI_NETWORKS, SettingAction::Network);
   if (bleturner::status().compiledIn) {
@@ -572,6 +580,16 @@ void SettingsActivity::toggleSelectedSetting() {
           startActivityForResult(std::move(activity), resultHandler);
         } else {
           LOG_ERR("SETTINGS", "OOM: ClaudeSettingsActivity");
+        }
+        break;
+#endif
+        // FORK: Reading Lock (docs/fork/)
+#if defined(FORK_READING_LOCK) && FORK_READING_LOCK
+      case SettingAction::ReadingLock:
+        if (auto activity = makeUniqueNoThrow<ReadingLockActivity>(renderer, mappedInput)) {
+          startActivityForResult(std::move(activity), nullptr);
+        } else {
+          LOG_ERR("SETTINGS", "OOM: ReadingLockActivity");
         }
         break;
 #endif

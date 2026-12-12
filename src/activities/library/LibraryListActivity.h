@@ -32,6 +32,10 @@
 class LibraryListActivity final : public UiTabListActivity {
  public:
   LibraryListActivity(GfxRenderer& renderer, MappedInputManager& mappedInput);
+#if defined(FORK_READING_LOCK) && FORK_READING_LOCK
+  // FORK: choose a book for the Reading Lock; returns FilePathResult (docs/fork/).
+  void setPickMode() { pickMode = true; }
+#endif
 
   void onEnter() override;
   void onExit() override;
@@ -78,6 +82,9 @@ class LibraryListActivity final : public UiTabListActivity {
   void openSearch();
   // Shared tail of row activation and the options menu's Open entry.
   void openBookByPath(const std::string& path);
+#if defined(FORK_READING_LOCK) && FORK_READING_LOCK
+  bool pickMode = false;  // FORK: see setPickMode()
+#endif
   void promptRebuildIndex();
   void resetAfterRebuild();
   // Recent-row long-press menu: open / remove from recents / delete / rebuild.

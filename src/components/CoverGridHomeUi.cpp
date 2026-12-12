@@ -17,6 +17,11 @@
 #include "icons/settings2.h"
 #include "icons/transfer.h"
 #include "util/BookProgress.h"
+// FORK: Reading Lock (docs/fork/)
+#if defined(FORK_READING_LOCK) && FORK_READING_LOCK
+#include "fork/lock/ReadingLock.h"
+#include "icons/bookmark.h"
+#endif
 
 namespace fui = freeink::ui;
 namespace {
@@ -159,7 +164,14 @@ void CoverGridHomeUi::drawHeaderBand() {
   // pushed screen's header: the battery/clock hold one position across the
   // whole UI, and the grid is widened to meet them (see the hInset above).
   const ThemeMetrics& metrics = UITheme::getInstance().getMetrics();
-  GUI.drawHeader(renderer, Rect{0, metrics.topPadding, renderer.getScreenWidth(), metrics.batteryBarHeight}, nullptr);
+  const char* title = nullptr;
+#if defined(FORK_READING_LOCK) && FORK_READING_LOCK
+  // FORK: the Reading Lock status line (docs/fork/, spec RL-11).
+  const std::string lockStatus = forklock::statusLine();
+  if (!lockStatus.empty()) title = lockStatus.c_str();
+#endif
+  GUI.drawHeader(renderer, Rect{0, metrics.topPadding, renderer.getScreenWidth(), metrics.batteryBarHeight}, title,
+                 nullptr, false);  // FORK: Home has no Back; a title would otherwise show one
 }
 
 void CoverGridHomeUi::drawEmpty(UiScreen& screen) {
@@ -305,6 +317,9 @@ void CoverGridHomeUi::drawTabs(UiScreen& screen, fui::Rect rect) {
     const int index = tab.value - static_cast<int>(self.books->size());
     const int icon = self.slotTab == SlotTab::NONE && index >= 2 ? index + 1 : index;
     const uint8_t* bitmap = icon == 2 && self.slotTab == SlotTab::OPDS ? BookIcon : ICONS[icon];
+#if defined(FORK_READING_LOCK) && FORK_READING_LOCK
+    if (icon == 0 && forklock::hidesOtherBooks()) bitmap = BookmarkIcon;  // FORK: Reading Lock tab (spec RL-11)
+#endif
     self.renderer.drawIcon(bitmap, iconRect.x, iconRect.y, iconRect.width);
     return true;
   };

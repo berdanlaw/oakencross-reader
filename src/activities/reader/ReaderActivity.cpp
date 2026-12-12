@@ -22,6 +22,11 @@
 #include "activities/RenderLock.h"
 #include "sync/ReadingSessionLog.h"
 #include "util/PluginEvents.h"
+// FORK: Mark as Finished and Reading Lock (docs/fork/)
+#if defined(FORK_READING_LOCK) && FORK_READING_LOCK
+#include "fork/lock/FinishedStore.h"
+#include "fork/lock/ReadingLockHooks.h"
+#endif
 
 ReaderActivity::ReaderActivity(const char* name, GfxRenderer& renderer, MappedInputManager& mappedInput,
                                std::string bookPath, const bool allowFastInitialRefresh)
@@ -182,6 +187,14 @@ bool ReaderActivity::handleBackNavigation() {
 }
 
 void ReaderActivity::clearEndOfBookOptionsIfNeeded() {
+#if defined(FORK_READING_LOCK) && FORK_READING_LOCK
+  // FORK: reaching the end screen marks the book finished, once per session
+  // (docs/fork/, spec MF-2). Here because this runs on the main task each loop.
+  if (!endOfBookNoted && isAtEndOfBook() && pageRendered.load(std::memory_order_acquire)) {
+    endOfBookNoted = true;
+    forkfinish::onEndOfBook(bookPath);
+  }
+#endif
   if (isAtEndOfBook() || !endOfBookOptionsReady.load(std::memory_order_acquire)) return;
 
   RenderLock lock(*this);
@@ -215,6 +228,15 @@ bool ReaderActivity::handleEndOfBookMenu(const bool suppressConfirmRelease) {
       return true;
     case EndOfBookOptions::Action::None:
       return false;
+#if defined(FORK_READING_LOCK) && FORK_READING_LOCK
+    case EndOfBookOptions::Action::ReplaceBook:  // FORK: Reading Lock (docs/fork/, spec RL-31)
+      if (auto screen = forklock::replaceScreen(renderer, mappedInput, bookPath)) {
+        activityManager.replaceActivity(std::move(screen));
+      } else {
+        onGoHome();
+      }
+      return true;
+#endif
   }
 
   return false;

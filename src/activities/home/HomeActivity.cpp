@@ -26,6 +26,11 @@
 #include "components/UITheme.h"
 #include "fontIds.h"
 #include "util/BookProgress.h"
+// FORK: Reading Lock (docs/fork/)
+#if defined(FORK_READING_LOCK) && FORK_READING_LOCK
+#include "fork/lock/ReadingLock.h"
+#include "fork/lock/ReadingLockHooks.h"
+#endif
 
 int HomeActivity::getMenuItemCount() const {
   int count = 4;  // File Browser, Library, File transfer, Settings
@@ -40,6 +45,13 @@ int HomeActivity::getMenuItemCount() const {
 
 void HomeActivity::loadRecentBooks(int maxBooks) {
   recentBooks.clear();
+#if defined(FORK_READING_LOCK) && FORK_READING_LOCK
+  // FORK: only the locked books, whether or not they were opened yet (docs/fork/, spec RL-11).
+  if (forklock::hidesOtherBooks()) {
+    forklock::loadHomeBooks(renderer, recentBooks, maxBooks);
+    return;
+  }
+#endif
   const auto& books = RECENT_BOOKS.getBooks();
   recentBooks.reserve(coverGridUi ? maxBooks : std::min(static_cast<int>(books.size()), maxBooks));
 
@@ -60,6 +72,9 @@ void HomeActivity::loadRecentBooks(int maxBooks) {
 
 void HomeActivity::fillCoverGridFromLibrary() {
   if (recentBooks.size() >= CoverGridHomeUi::MAX_BOOKS) return;
+#if defined(FORK_READING_LOCK) && FORK_READING_LOCK
+  if (forklock::hidesOtherBooks()) return;  // FORK: no other books while locked (spec RL-11)
+#endif
   // Keep the index and record together off the task stack; reuse for every row.
   struct LibraryReader {
     library::LibraryIndexFile index;
@@ -238,6 +253,10 @@ void HomeActivity::onEnter() {
   // even when no SD plugins are installed yet so Plugin Hub can be installed
   // from inside the Plugins screen (or users can sideload plugins manually).
   hasPlugins = SETTINGS.pluginsEnabled != 0;
+#if defined(FORK_READING_LOCK) && FORK_READING_LOCK
+  // FORK: OPDS and plugin catalogs list other books; hidden while locked (docs/fork/, spec RL-11).
+  if (forklock::hidesOtherBooks()) hasOpdsServers = hasPlugins = false;
+#endif
 
   const auto& metrics = UITheme::getInstance().getMetrics();
   if (UITheme::getInstance().hasCoverGridHome()) {
@@ -536,9 +555,15 @@ void HomeActivity::render(RenderLock&&) {
   // homeTopPadding, so the height must shrink by topPadding or the band (and a
   // centered title, e.g. RoundedRaff's book title) sinks into the tile.
   // Home is the stack root: no back button in its header.
+  const char* headerTitle =
+      metrics.homeContinueReadingInMenu && !recentBooks.empty() ? recentBooks[0].title.c_str() : nullptr;
+#if defined(FORK_READING_LOCK) && FORK_READING_LOCK
+  // FORK: the Reading Lock status line (docs/fork/, spec RL-11).
+  const std::string lockStatus = forklock::statusLine();
+  if (!lockStatus.empty()) headerTitle = lockStatus.c_str();
+#endif
   GUI.drawHeader(renderer, Rect{0, metrics.topPadding, pageWidth, metrics.homeTopPadding - metrics.topPadding},
-                 metrics.homeContinueReadingInMenu && !recentBooks.empty() ? recentBooks[0].title.c_str() : nullptr,
-                 nullptr, false);
+                 headerTitle, nullptr, false);
 
   // Record the tile rect so storeCoverBuffer (called from the theme) knows
   // which sub-region of the framebuffer to snapshot. ~16 KB in Portrait
@@ -556,6 +581,13 @@ void HomeActivity::render(RenderLock&&) {
   std::vector<const char*> menuItems = {tr(STR_BROWSE_FILES), tr(STR_LIBRARY), tr(STR_FILE_TRANSFER),
                                         tr(STR_SETTINGS_TITLE)};
   std::vector<UIIcon> menuIcons = {Folder, Library, Transfer, Settings};
+#if defined(FORK_READING_LOCK) && FORK_READING_LOCK
+  // FORK: the file browser entry opens the Reading Lock while locked (docs/fork/, spec RL-11).
+  if (forklock::hidesOtherBooks()) {
+    menuItems[0] = tr(STR_READING_LOCK);
+    menuIcons[0] = Bookmark;
+  }
+#endif
 
   if (slotItem() != HomeMenuItem::NONE) {
     menuItems.insert(menuItems.begin() + 2, hasPlugins ? tr(STR_PLUGINS) : tr(STR_OPDS_BROWSER));

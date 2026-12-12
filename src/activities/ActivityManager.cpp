@@ -35,6 +35,11 @@
 #include "util/BmpViewerActivity.h"
 #include "util/FrontlightPanelActivity.h"
 #include "util/FullScreenMessageActivity.h"
+// FORK: Reading Lock (docs/fork/)
+#if defined(FORK_READING_LOCK) && FORK_READING_LOCK
+#include "fork/lock/ReadingLock.h"
+#include "fork/lock/ReadingLockHooks.h"
+#endif
 
 static portMUX_TYPE activityManagerSpinlock = portMUX_INITIALIZER_UNLOCKED;
 
@@ -283,6 +288,16 @@ void ActivityManager::replaceActivity(std::unique_ptr<Activity>&& newActivity) {
   }
 }
 
+// FORK: while a Reading Lock hides other books, the screens that list them
+// open the lock screen instead (docs/fork/, spec RL-11).
+#if defined(FORK_READING_LOCK) && FORK_READING_LOCK
+static bool replacedByLockScreen(ActivityManager& manager, GfxRenderer& renderer, MappedInputManager& mappedInput) {
+  if (!forklock::hidesOtherBooks()) return false;
+  if (auto screen = forklock::lockScreen(renderer, mappedInput)) manager.replaceActivity(std::move(screen));
+  return true;
+}
+#endif
+
 void ActivityManager::goToFileTransfer() {
   replaceActivity(std::make_unique<CrossPointWebServerActivity>(renderer, mappedInput));
 }
@@ -311,10 +326,16 @@ void ActivityManager::goToSettings(const SettingsSection openSection) {
 }
 
 void ActivityManager::goToFileBrowser(std::string path) {
+#if defined(FORK_READING_LOCK) && FORK_READING_LOCK
+  if (replacedByLockScreen(*this, renderer, mappedInput)) return;  // FORK: spec RL-11
+#endif
   replaceActivity(std::make_unique<FileBrowserActivity>(renderer, mappedInput, std::move(path)));
 }
 
 void ActivityManager::goToLibrary() {
+#if defined(FORK_READING_LOCK) && FORK_READING_LOCK
+  if (replacedByLockScreen(*this, renderer, mappedInput)) return;  // FORK: spec RL-11
+#endif
   auto activity = makeUniqueNoThrow<LibraryListActivity>(renderer, mappedInput);
   if (!activity) {
     LOG_ERR("ACT", "OOM: library activity");
@@ -324,6 +345,9 @@ void ActivityManager::goToLibrary() {
 }
 
 void ActivityManager::goToBrowser() {
+#if defined(FORK_READING_LOCK) && FORK_READING_LOCK
+  if (replacedByLockScreen(*this, renderer, mappedInput)) return;  // FORK: spec RL-11
+#endif
   const auto& servers = OPDS_STORE.getServers();
   // Skip the server picker when there's only one server configured
   if (servers.size() == 1) {
@@ -334,6 +358,9 @@ void ActivityManager::goToBrowser() {
 }
 
 void ActivityManager::goToPlugins() {
+#if defined(FORK_READING_LOCK) && FORK_READING_LOCK
+  if (replacedByLockScreen(*this, renderer, mappedInput)) return;  // FORK: spec RL-11
+#endif
   replaceActivity(std::make_unique<PluginCatalogActivity>(renderer, mappedInput, /*rootMode=*/true));
 }
 
@@ -342,6 +369,18 @@ void ActivityManager::goToReader(std::string path, const bool allowFastInitialRe
     goToFileBrowser("/");
     return;
   }
+
+#if defined(FORK_READING_LOCK) && FORK_READING_LOCK
+  // FORK: the central Reading Lock guard; only slot books open (docs/fork/, spec RL-10).
+  if (!forklock::mayOpen(path)) {
+    if (auto screen = forklock::refusalScreen(renderer, mappedInput)) {
+      replaceActivity(std::move(screen));
+    } else {
+      goHome();
+    }
+    return;
+  }
+#endif
 
   if (FsHelpers::hasImageExtension(path)) {
     auto activity = makeUniqueNoThrow<BmpViewerActivity>(renderer, mappedInput, std::move(path));
@@ -372,6 +411,13 @@ void ActivityManager::goToFullScreenMessage(std::string message, EpdFontFamily::
 }
 
 void ActivityManager::goHome(HomeMenuItem initialMenuItem, bool cleanInitialRefresh) {
+#if defined(FORK_READING_LOCK) && FORK_READING_LOCK
+  // FORK: report a Reading Lock that ended (docs/fork/, spec RL-28).
+  if (auto notice = forklock::noticeScreen(renderer, mappedInput)) {
+    replaceActivity(std::move(notice));
+    return;
+  }
+#endif
   if (initialMenuItem == HomeMenuItem::NONE && currentActivity) {
     const auto& activityName = currentActivity->name;
     if (activityName == "FileBrowser") {

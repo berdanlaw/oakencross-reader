@@ -5,6 +5,12 @@
 
 #include <string>
 
+#if defined(FORK_READING_LOCK) && FORK_READING_LOCK
+namespace forklock {
+bool unlockFileGuarded();  // FORK: src/fork/lock/ReadingLock.h
+}
+#endif
+
 // Credential stores no web request (file manager, plugin endpoints) or plugin
 // manifest may read or write: their passwords are obfuscated with a device
 // key, so the files must stay on the device. Mirrors the getFilePath() of
@@ -61,6 +67,11 @@ inline bool isSensitivePath(const char* path) {
     // FAT names are case-insensitive.
     if (strncasecmp(canon.c_str(), file, strlen(file)) == 0) return true;
   }
+#if defined(FORK_READING_LOCK) && FORK_READING_LOCK
+  // FORK: while a lock is active, no web, WebDAV or plugin request may create,
+  // read, rename or delete the emergency unlock file (docs/fork/, spec RL-11, 4.5.4).
+  if (forklock::unlockFileGuarded() && strcasecmp(canon.c_str(), "/UNLOCK.TXT") == 0) return true;
+#endif
   return false;
 }
 

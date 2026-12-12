@@ -37,6 +37,12 @@ class EpubReaderMenuActivity final : public UiListActivity {
     ASK_CLAUDE,
     CLAUDE_NOTES
 #endif
+#if defined(FORK_READING_LOCK) && FORK_READING_LOCK
+    // FORK: Mark as Finished reader menu entries (docs/fork/, spec MF-1).
+    ,
+    MARK_FINISHED,
+    MARK_UNREAD
+#endif
   };
 
   struct MenuItem {
@@ -66,6 +72,9 @@ class EpubReaderMenuActivity final : public UiListActivity {
   static constexpr size_t MAX_MENU_ITEMS = 19
 #if defined(FORK_ASK_CLAUDE) && FORK_ASK_CLAUDE
                                            + 2  // FORK: Ask Claude, Claude notes
+#endif
+#if defined(FORK_READING_LOCK) && FORK_READING_LOCK
+                                           + 1  // FORK: Mark as finished or unread
 #endif
       ;
   freeink::ui::ListItem menuRowItems[MAX_MENU_ITEMS]{};

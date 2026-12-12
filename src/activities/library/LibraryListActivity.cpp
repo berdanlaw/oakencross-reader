@@ -18,6 +18,11 @@
 #include "MappedInputManager.h"
 #include "RecentBooksStore.h"
 #include "activities/util/ConfirmationActivity.h"
+// FORK: Reading Lock and Mark as Finished (docs/fork/)
+#if defined(FORK_READING_LOCK) && FORK_READING_LOCK
+#include "fork/lock/FinishedStore.h"
+#include "fork/lock/ReadingLockHooks.h"
+#endif
 #include "activities/util/KeyboardEntryActivity.h"
 #include "components/UIScale.h"
 #include "components/UITheme.h"
@@ -92,6 +97,9 @@ void LibraryListActivity::onEnter() {
   app.on(ACTION_REBUILD, &LibraryListActivity::rebuildActionTrampoline, this);
   app.on(ACTION_BACK, &LibraryListActivity::backActionTrampoline, this);
 
+#if defined(FORK_READING_LOCK) && FORK_READING_LOCK
+  forkfinish::preload();  // FORK: "Finished" marks, read before the index holds the card (spec MF-4)
+#endif
   // Recent is backed by the resident store. Prune before opening the index so
   // its persistence write never overlaps the long-lived index reader.
   if (RECENT_BOOKS.pruneMissing()) RECENT_BOOKS.saveToFile();
@@ -240,6 +248,13 @@ void LibraryListActivity::openSelectedBook() {
 void LibraryListActivity::openBookByPath(const std::string& path) {
   app.clearTapFlash();
   index.close();
+#if defined(FORK_READING_LOCK) && FORK_READING_LOCK
+  if (pickMode) {  // FORK: return the chosen book to the Reading Lock
+    setResult(FilePathResult{path});
+    finish();
+    return;
+  }
+#endif
   onSelectBook(path);
 }
 
@@ -297,10 +312,31 @@ void LibraryListActivity::showRecentBookOptions(const int entry) {
 
   const char* STORE_OPTIONS[] = {tr(STR_OPEN), tr(STR_REMOVE_FROM_RECENTS), tr(STR_DELETE), tr(STR_LIBRARY_REBUILD)};
   const char* INDEX_OPTIONS[] = {tr(STR_OPEN), tr(STR_DELETE), tr(STR_LIBRARY_REBUILD)};
+  // FORK: options and count are variables so the Reading Lock can append entries.
+  const char* const* options = isStoreRow ? STORE_OPTIONS : INDEX_OPTIONS;
+  int optionCount = isStoreRow ? 4 : 3;
+#if defined(FORK_READING_LOCK) && FORK_READING_LOCK
+  // FORK: Lock to this book, Mark as finished / unread (docs/fork/, spec RL-1, MF-1).
+  const char* withExtras[std::size(STORE_OPTIONS) + forklock::MAX_RECENT_EXTRAS];
+  if (!pickMode) {
+    optionCount = forklock::withRecentExtras(options, optionCount, withExtras, path);
+    options = withExtras;
+  }
+#endif
   app.clearTapFlash();
-  optionPopup.show(tr(STR_LIBRARY), title.c_str(), isStoreRow ? STORE_OPTIONS : INDEX_OPTIONS, isStoreRow ? 4 : 3, 0,
+  optionPopup.show(tr(STR_LIBRARY), title.c_str(), options, optionCount, 0,  // FORK: options may carry extras
                    [this, path, title, isStoreRow](const int choice) {
                      swallowHeldReleases();
+#if defined(FORK_READING_LOCK) && FORK_READING_LOCK
+                     // FORK: the Reading Lock entries follow the base options.
+                     const int baseCount =
+                         static_cast<int>(isStoreRow ? sizeof(STORE_OPTIONS) / sizeof(*STORE_OPTIONS)
+                                                     : sizeof(INDEX_OPTIONS) / sizeof(*INDEX_OPTIONS));
+                     if (choice >= baseCount) {
+                       forklock::runRecentExtra(choice - baseCount, path, title, renderer, mappedInput);
+                       return;
+                     }
+#endif
                      switch (choice) {
                        case 0:
                          openBookByPath(path);
@@ -702,6 +738,12 @@ void LibraryListActivity::handleBackAction() {
     nav.selected = 0;
     requestUpdate();
   } else {
+#if defined(FORK_READING_LOCK) && FORK_READING_LOCK
+    if (pickMode) {  // FORK: back to the Reading Lock screen that asked
+      finish();
+      return;
+    }
+#endif
     onGoHome();
   }
 }
@@ -913,6 +955,10 @@ void LibraryListActivity::buildRows(UiScreen& screen) {
     item.label = title.c_str();
     // Group headings stay bare; every book row gets its file-type icon.
     if (!groupsCollapsed && !rowFile.empty()) item.icon = listIconFor(UITheme::getFileIcon(rowFile), 32);
+#if defined(FORK_READING_LOCK) && FORK_READING_LOCK
+    // FORK: "Finished" marker (docs/fork/, spec MF-4).
+    if (!groupsCollapsed && forkfinish::looksFinished(rowFile)) item.value = tr(STR_FINISHED);
+#endif
     item.actionValue = static_cast<int16_t>(entry);
     winItems.push_back(item);
     rows++;
